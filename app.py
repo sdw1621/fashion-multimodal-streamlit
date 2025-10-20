@@ -1,7 +1,6 @@
 import os
 import base64
 import streamlit as st
-from dotenv import load_dotenv
 import chromadb
 from chromadb.utils.embedding_functions import OpenCLIPEmbeddingFunction
 from chromadb.utils.data_loaders import ImageLoader
@@ -9,19 +8,6 @@ from datasets import load_dataset
 from langchain_openai import ChatOpenAI
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.output_parsers import StrOutputParser
-
-# .env 파일에서 환경 변수 로드
-load_dotenv()
-
-# 환경 변수에서 OpenAI API 키 가져오기
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
-
-# API 키가 설정되지 않았을 경우 에러 발생
-if not OPENAI_API_KEY:
-    raise ValueError(".env 파일에 OPENAI_API_KEY가 설정되지 않았습니다.")
-
-# OpenAI API 키 설정
-os.environ["OPENAI_API_KEY"] = OPENAI_API_KEY
 
 # 스크립트 파일의 디렉토리 경로 가져오기
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -59,7 +45,7 @@ def setup_chroma_db():
     return image_vdb
 
 # 기존에 존재하는 이미지 IDs를 가져오는 함수
-def get_existing_ids(image_vdb,dataset_folder):
+def get_existing_ids(image_vdb, dataset_folder):
     existing_ids = set()
     try:
         # dataset_folder 내의 이미지 파일 수 계산
@@ -72,12 +58,12 @@ def get_existing_ids(image_vdb,dataset_folder):
             existing_ids.update(record)
             print(f"{len(record)} 존재 IDs")
     except Exception as e:
-        print(f"{len(record)}개의 기존 IDs가 있습니다.")
+        print(f"기존 IDs 조회 중 오류: {e}")
     return existing_ids
 
 # 이미지를 데이터베이스에 추가하는 함수
 def add_images_to_db(image_vdb, dataset_folder):
-    existing_ids = get_existing_ids(image_vdb,dataset_folder)
+    existing_ids = get_existing_ids(image_vdb, dataset_folder)
     ids = []
     uris = []
     # 폴더에서 이미지를 읽어와서 데이터베이스에 추가
@@ -108,7 +94,7 @@ def translate(text, target_lang):
     translation_model = ChatOpenAI(model="gpt-3.5-turbo", temperature=0.0)
     # 번역에 사용할 프롬프트 생성
     translation_prompt = ChatPromptTemplate.from_messages([
-        ("system", f"You are a translator. Translate the following text to{target_lang}."),
+        ("system", f"You are a translator. Translate the following text to {target_lang}."),
         ("user", "{text}")
     ])
     # 번역 체인 설정
@@ -162,15 +148,37 @@ def main():
     st.set_page_config(page_title="FashionRAG", layout="wide")
     st.title("FashionRAG: 패션 및 스타일링 어시스턴트")
 
+    # 사이드바에서 API 키 입력
+    with st.sidebar:
+        st.header("⚙️ 설정")
+        api_key = st.text_input(
+            "OpenAI API Key",
+            type="password",
+            help="OpenAI API 키를 입력하세요. https://platform.openai.com/api-keys 에서 발급받을 수 있습니다."
+        )
+        
+        if not api_key:
+            st.warning("👈 OpenAI API 키를 입력해주세요")
+            st.info("API 키는 https://platform.openai.com/api-keys 에서 발급받을 수 있습니다.")
+            st.stop()
+        
+        # API 키를 환경 변수로 설정
+        os.environ["OPENAI_API_KEY"] = api_key
+        st.success("✅ API 키가 설정되었습니다")
+        
+        st.divider()
+        st.markdown("### 📊 정보")
+        st.caption("이 앱은 패션 이미지 데이터베이스를 기반으로 스타일링 조언을 제공합니다.")
+
     # 데이터셋 폴더 및 이미지 존재 여부 확인
     dataset_folder = os.path.join(SCRIPT_DIR, 'fashion_dataset')
     if not os.path.exists(dataset_folder) or not any(fname.endswith('.png') for fname in os.listdir(dataset_folder)):
-        with st.spinner("데이터셋 설정 및 이미지 저장 중..."):
+        with st.spinner("데이터셋 설정 및 이미지 저장 중... (최초 실행 시 시간이 걸릴 수 있습니다)"):
             dataset, dataset_folder = setup_dataset()
             save_images(dataset, dataset_folder)
-        st.success("데이터셋 설정 및 이미지 저장 중...")
+        st.success("데이터셋 설정 및 이미지 저장 완료!")
     else:
-        st.info("데이터셋이 설정되고 이미지가 저장되었습니다.")
+        st.info("✅ 데이터셋이 이미 설정되어 있습니다.")
 
     # 벡터 데이터베이스 설정 여부 확인
     vdb_path = os.path.join(SCRIPT_DIR, 'img_vdb')
@@ -180,31 +188,41 @@ def main():
             add_images_to_db(image_vdb, dataset_folder)
         st.success("벡터 데이터베이스 설정 및 이미지 추가가 완료되었습니다.")
     else:
-        st.info("벡터 데이터베이스가 이미 설정되어 있습니다. 데이터베이스 설정을 건너뜁니다.")
+        st.info("✅ 벡터 데이터베이스가 이미 설정되어 있습니다.")
         image_vdb = setup_chroma_db()
 
     vision_chain = setup_vision_chain()
 
-    st.header("스타일링 조언을 받아보세요")
+    st.header("💬 스타일링 조언을 받아보세요")
 
-    query_ko = st.text_input("스타일링에 대한 질문을 입력하세요:")
+    query_ko = st.text_input(
+        "스타일링에 대한 질문을 입력하세요:",
+        placeholder="예: 여름 캐주얼 룩 추천해줘"
+    )
 
     if query_ko:
-        with st.spinner("번역 및 쿼리 진행 중..."):
-            query_en = translate(query_ko, "English")
-            results = query_db(image_vdb, query_en, results=2)
-            prompt_input = format_prompt_inputs(results, query_en)
-            response_en = vision_chain.invoke(prompt_input)
-            response_ko = translate(response_en, "Korean")
+        with st.spinner("🔍 번역 및 쿼리 진행 중..."):
+            try:
+                query_en = translate(query_ko, "English")
+                results = query_db(image_vdb, query_en, results=2)
+                prompt_input = format_prompt_inputs(results, query_en)
+                response_en = vision_chain.invoke(prompt_input)
+                response_ko = translate(response_en, "Korean")
 
-        st.subheader("검색된 이미지:")
-        for idx, uri in enumerate(results['uris'][0]):
-            img_base64 = load_image_as_base64(uri)
-            img_data_url = f"data:image/png;base64,{img_base64}"
-            st.image(img_data_url, caption=f"ID: {results['ids'][0][idx]}", width=300)
+                st.subheader("🖼️ 검색된 이미지:")
+                cols = st.columns(2)
+                for idx, uri in enumerate(results['uris'][0]):
+                    img_base64 = load_image_as_base64(uri)
+                    img_data_url = f"data:image/png;base64,{img_base64}"
+                    with cols[idx]:
+                        st.image(img_data_url, caption=f"이미지 ID: {results['ids'][0][idx]}", use_container_width=True)
 
-        st.subheader("FashionRAG의 응답:")
-        st.markdown(response_ko)
+                st.subheader("✨ FashionRAG의 응답:")
+                st.markdown(response_ko)
+                
+            except Exception as e:
+                st.error(f"오류가 발생했습니다: {str(e)}")
+                st.info("API 키가 올바른지 확인해주세요.")
 
 
 if __name__ == "__main__":
